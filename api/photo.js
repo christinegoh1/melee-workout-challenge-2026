@@ -1,0 +1,2 @@
+const {readPhoto,send,failure}=require('../lib/store');
+module.exports=async(req,res)=>{if(req.method!=='GET')return send(res,405,{error:'GET required.'});try{const bytes=await readPhoto(req.query.id);res.setHeader('Content-Type','image/jpeg');res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');return res.status(200).send(bytes);}catch(e){return failure(res,e);}};
