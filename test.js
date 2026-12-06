@@ -9,3 +9,5 @@ assert.throws(()=>apply(photoState,{...photoLog,replace:true,photo:'data:image/j
 apply(photoState,{...photoLog,replace:true},'2026-12-14');assert.notEqual(photoState.logs[0].photoId,photoId);
 apply(photoState,{...photoLog,photoMode:'remove',replace:true},'2026-12-14');assert.equal(photoState.logs[0].photoId,undefined);assert.equal(photoState.logs.length,1);
 apply(photoState,{action:'delete',person:p,date:'2026-12-14'},'2026-12-14');assert.equal(photoState.logs.length,0);console.log('Photo validation and edit/remove checks passed.');
+
+const {verifyAdmin}=require('./lib/store');assert.doesNotThrow(()=>verifyAdmin('test'));assert.throws(()=>verifyAdmin('wrong'),e=>e.status===403);console.log('PIN verification checks passed.');
