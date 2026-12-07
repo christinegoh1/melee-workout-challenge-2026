@@ -48,8 +48,14 @@ The homepage race shows six logo markers, ranked by average points per rostered 
 
 ## December update
 
-The home race opens on the current challenge week. Rules are available in a modal. Workout date selection uses a dropdown of all 28 challenge dates; submissions remain restricted to elapsed dates including today. Images can be pasted with Ctrl+V or Command+V or selected as files. Clipboard reading may require browser permission; regular paste and file upload are fallbacks.
+The home race opens on the current challenge week. Rules are available in a modal. Workout date selection uses a native calendar; submissions remain restricted to elapsed challenge dates including today. Before the challenge starts, players can browse all 28 dates but cannot submit. Images can be pasted with Ctrl+V or Command+V or selected as files. Clipboard reading may require browser permission; regular paste and file upload are fallbacks.
 
 Automatic rest is a derived entry: every missing completed challenge day is displayed as Rest using Central time, with the existing one-point weekly rest cap. No cron job, Redis writes, or data migration is required. A manual workout overrides the derived entry and scores recalculate. Deleting a manual entry on a past day exposes automatic rest again. Manual-entry counters exclude automatic rest; CSV exports include it with a Source column.
 
 Manage is gated by server verification of ADMIN_PIN, and the PIN is retained only in memory until leaving Manage, locking it, or refreshing. Writes still require PIN validation. This does not add individual accounts or restrict public roster/workout/photo visibility. No environment variables or Redis keys change. Update public/index.html, api/action.js, lib/store.js together; test.js is optional for local tests.
+
+## Layout and activity labels update
+The race week selector and period toggle share a row, and the compact rules dialog has a fixed close header. New activity labels are accepted by the backend; historical labels remain valid and retain their original category. Database keys and scoring limits are unchanged.
+
+### Photo categories and captions
+Photo metadata appears after attaching a photo. The category defaults to the workout category, with an independent override (including Other); captions are optional and limited to 300 characters. The gallery filters by team, week, and photo category. Existing photos use the workout category if no photo category is saved. Editing a workout preserves its photo and allows its metadata to change. Removing a photo clears its metadata. The existing Redis key and photo storage format are unchanged; metadata is stored alongside the log. This does not affect scoring. Deploy `public/index.html` and `lib/store.js` together; `test.js` includes metadata regression tests.

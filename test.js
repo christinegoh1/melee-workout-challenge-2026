@@ -11,3 +11,16 @@ apply(photoState,{...photoLog,photoMode:'remove',replace:true},'2026-12-14');ass
 apply(photoState,{action:'delete',person:p,date:'2026-12-14'},'2026-12-14');assert.equal(photoState.logs.length,0);console.log('Photo validation and edit/remove checks passed.');
 
 const {verifyAdmin}=require('./lib/store');assert.doesNotThrow(()=>verifyAdmin('test'));assert.throws(()=>verifyAdmin('wrong'),e=>e.status===403);console.log('PIN verification checks passed.');
+
+// New labels and legacy labels remain valid for existing records.
+for(const activity of ['Sprints/Track Workout','Running','Biking','Swimming','Non-Frisbee Sports','Agility/Plyometrics','Pilates','League/Pickup','Yoga/Stretching','Running / Jogging','Pilates / Barre','Hot Yoga']){const x=defaults();apply(x,{action:'log',log:{person:p,date:'2026-12-14',activity,minutes:30}},'2026-12-14');assert.equal(x.logs[0].activity,activity);}
+console.log('New and legacy activity checks passed.');
+
+// Photo metadata: existing IDs survive edits, optional captions can be cleared.
+const metaState=defaults();const withMeta={...photoLog,photoCategory:'frisbee',photoCaption:'  Throws at the park!  '};
+apply(metaState,withMeta,'2026-12-14');const mid=metaState.logs[0].photoId;assert.equal(metaState.logs[0].photoCaption,'Throws at the park!');assert.equal(metaState.logs[0].photoCategory,'frisbee');
+apply(metaState,{...photoLog,photoMode:'keep',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCaption,'Throws at the park!');assert.equal(metaState.logs[0].photoId,mid);
+assert.throws(()=>apply(metaState,{...withMeta,replace:true,photoCategory:'bad'},'2026-12-14'));assert.throws(()=>apply(metaState,{...withMeta,replace:true,photoCaption:'a'.repeat(301)},'2026-12-14'));
+apply(metaState,{...withMeta,photoMode:'keep',replace:true,photoCaption:'',photoCategory:'other'},'2026-12-14');assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoCategory,'other');assert.equal(metaState.logs[0].photoId,mid);
+apply(metaState,{...photoLog,photoMode:'remove',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,undefined);assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoId,undefined);
+console.log('Photo category and caption tests passed.');
