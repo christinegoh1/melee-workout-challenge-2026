@@ -22,9 +22,45 @@ apply(metaState,withMeta,'2026-12-14');const mid=metaState.logs[0].photoId;asser
 apply(metaState,{...photoLog,photoMode:'keep',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCaption,'Throws at the park!');assert.equal(metaState.logs[0].photoId,mid);
 apply(metaState,{...withMeta,photoMode:'keep',replace:true,photoCategory:'bad'},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,'frisbee');assert.throws(()=>apply(metaState,{...withMeta,replace:true,photoCaption:'a'.repeat(301)},'2026-12-14'));
 apply(metaState,{...withMeta,photoMode:'keep',replace:true,photoCaption:'',photoCategory:'other'},'2026-12-14');assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoCategory,'frisbee');assert.equal(metaState.logs[0].photoId,mid);
-apply(metaState,{...photoLog,log:{...photoLog.log,activity:'Running'},photoMode:'keep',replace:true,photoCaption:'New caption'},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,'cardio');assert.equal(metaState.logs[0].photoId,mid);assert.equal(metaState.logs[0].photoCaption,'New caption');
-apply(metaState,{...photoLog,photoMode:'remove',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,undefined);assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoId,undefined);
+apply(metaState,{...photoLog,log:{...photoLog.log,activity:'Running'},originalActivity:'Throwing',photoMode:'keep',replace:true,photoCaption:'New caption'},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,'cardio');assert.equal(metaState.logs[0].photoId,mid);assert.equal(metaState.logs[0].photoCaption,'New caption');
+apply(metaState,{...photoLog,originalActivity:'Running',photoMode:'remove',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,undefined);assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoId,undefined);
 console.log('Photo category and caption tests passed.');
 
 // Every current and historical activity maps to a valid category.
 for(const [category,activities] of Object.entries({hi:['Sprints/Track Workout','Sprints / Track Workout','HIIT Workout','Crossfit'],cardio:['Running','Running / Jogging','Biking','Biking / Cycling','Swimming','Swim'],movement:['Non-Frisbee Sports','Hiking','Disc Golf','Dance / Aerobics','Tennis / Pickleball','Hot Yoga'],strength:['Weightlifting','Agility/Plyometrics','Agility / Plyometrics','Climbing','Pilates','Pilates / Barre'],frisbee:['Throwing','League/Pickup','League / Pickup','Goalty'],recovery:['Yoga/Stretching','Yoga / Stretching','PT','Rolling','Walking'],rest:['Rest']})){for(const activity of activities){const x=defaults();apply(x,{...photoLog,log:{...photoLog.log,activity},photoCategory:'other'},'2026-12-14');assert.equal(x.logs[0].photoCategory,category);}}console.log('Automatic category mapping checks passed.');
+
+// Shorter workout minimum: 15 minutes across all active categories, rest exempt.
+for (const activity of ['Throwing','Running','Weightlifting','Sprints/Track Workout','Non-Frisbee Sports','Walking','League/Pickup','Running / Jogging']) {
+  const entry=minutes=>({action:'log',log:{person:p,date:'2026-12-14',activity,minutes}});
+  for (const minutes of [0,14,14.5,15.5,1441]) assert.throws(()=>apply(defaults(),entry(minutes),'2026-12-14'),/15–1440/);
+  for (const minutes of [15,20,30,60,1440]) {const x=defaults();apply(x,entry(minutes),'2026-12-14');assert.equal(x.logs[0].minutes,minutes);}
+}
+const shortRest=defaults();apply(shortRest,{action:'log',log:{person:p,date:'2026-12-14',activity:'Rest',minutes:0}},'2026-12-14');assert.equal(shortRest.logs[0].minutes,0);
+console.log('15-minute minimum and rest exemption checks passed.');
+
+// Two independent daily slots. Explicit edit can move an entry if its destination is empty.
+const dual=defaults(), entry=(activity,date='2026-12-14')=>({action:'log',log:{person:p,date,activity,minutes:15}});
+apply(dual,{...photoLog,photoCaption:'Throw photo'},'2026-12-14');const throwId=dual.logs[0].photoId;
+apply(dual,{...entry('Running'),photoMode:'replace',photo,photoCaption:'Run photo'},'2026-12-14');const runId=dual.logs.find(l=>l.activity==='Running').photoId;
+assert.equal(dual.logs.length,2);assert.notEqual(throwId,runId);
+assert.throws(()=>apply(dual,entry('Weightlifting'),'2026-12-14'),/already exists/);
+assert.throws(()=>apply(dual,entry('Rest'),'2026-12-14'),/rest cannot/);
+assert.throws(()=>apply(dual,{...entry('Throwing'),replace:true,originalActivity:'Running'},'2026-12-14'),/Only one/);
+assert.throws(()=>apply(dual,{action:'delete',person:p,date:'2026-12-14'},'2026-12-14'),/specific workout/);
+apply(dual,{...entry('Weightlifting'),originalActivity:'Running',replace:true,photoMode:'keep'},'2026-12-14');assert.equal(dual.logs.find(l=>l.activity==='Weightlifting').photoId,runId);assert.equal(dual.logs.find(l=>l.activity==='Throwing').photoId,throwId);
+apply(dual,{action:'delete',person:p,date:'2026-12-14',activity:'Weightlifting'},'2026-12-14');assert.equal(dual.logs.length,1);assert.equal(dual.logs[0].photoId,throwId);
+apply(dual,entry('Rest','2026-12-15'),'2026-12-15');apply(dual,{...entry('Throwing','2026-12-15'),replace:true},'2026-12-15');assert.equal(dual.logs.filter(l=>l.date==='2026-12-15').length,1);assert.equal(dual.logs.find(l=>l.date==='2026-12-15').activity,'Throwing');
+console.log('Two-workout validation, independent photos, edits and deletes passed.');
+
+// Test actual browser scoring function, not a duplicate implementation.
+const fs=require('node:fs'),vm=require('node:vm');const script=fs.readFileSync('public/index.html','utf8').split('<script>')[1].split('</script>')[0];
+const prefix=script.slice(0,script.indexOf('async function init()'));const context=vm.createContext({location:{protocol:'file:'},console});vm.runInContext(prefix,context);
+const logs=[];for(let d=14;d<=20;d++){logs.push({person:p,date:`2026-12-${d}`,activity:'Throwing',minutes:15});if(d<=17)logs.push({person:p,date:`2026-12-${d}`,activity:d%2===0?'Running':'Weightlifting',minutes:15});}
+const score=arr=>{context.input=arr;return vm.runInContext('scored(input)',context)};
+assert.equal(score(logs).reduce((n,l)=>n+l.points,0),8);
+assert.equal(score(logs.filter(l=>l.activity==='Throwing')).reduce((n,l)=>n+l.points,0),7);
+assert.equal(score(logs.filter(l=>l.date==='2026-12-14')).reduce((n,l)=>n+l.points,0),2);
+assert.equal(score([entry('Running').log,entry('Weightlifting').log]).reduce((n,l)=>n+l.points,0),1);
+assert.equal(score([entry('Throwing').log,entry('Rest').log]).reduce((n,l)=>n+l.points,0),1);
+assert.equal(score([...logs,...logs.map(l=>({...l,date:l.date.replace(/-(\d+)$/,(_,d)=>'-'+(Number(d)+7))}))]).reduce((n,l)=>n+l.points,0),16);
+console.log('Frontend weekly, daily, rest and multiweek scoring checks passed.');
