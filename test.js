@@ -57,10 +57,50 @@ const fs=require('node:fs'),vm=require('node:vm');const script=fs.readFileSync('
 const prefix=script.slice(0,script.indexOf('async function init()'));const context=vm.createContext({location:{protocol:'file:'},console});vm.runInContext(prefix,context);
 const logs=[];for(let d=14;d<=20;d++){logs.push({person:p,date:`2026-12-${d}`,activity:'Throwing',minutes:15});if(d<=17)logs.push({person:p,date:`2026-12-${d}`,activity:d%2===0?'Running':'Weightlifting',minutes:15});}
 const score=arr=>{context.input=arr;return vm.runInContext('scored(input)',context)};
-assert.equal(score(logs).reduce((n,l)=>n+l.points,0),8);
+assert.equal(score(logs).reduce((n,l)=>n+l.points,0),11);
 assert.equal(score(logs.filter(l=>l.activity==='Throwing')).reduce((n,l)=>n+l.points,0),7);
 assert.equal(score(logs.filter(l=>l.date==='2026-12-14')).reduce((n,l)=>n+l.points,0),2);
 assert.equal(score([entry('Running').log,entry('Weightlifting').log]).reduce((n,l)=>n+l.points,0),1);
 assert.equal(score([entry('Throwing').log,entry('Rest').log]).reduce((n,l)=>n+l.points,0),1);
-assert.equal(score([...logs,...logs.map(l=>({...l,date:l.date.replace(/-(\d+)$/,(_,d)=>'-'+(Number(d)+7))}))]).reduce((n,l)=>n+l.points,0),16);
+assert.equal(score([...logs,...logs.map(l=>({...l,date:l.date.replace(/-(\d+)$/,(_,d)=>'-'+(Number(d)+7))}))]).reduce((n,l)=>n+l.points,0),22);
 console.log('Frontend weekly, daily, rest and multiweek scoring checks passed.');
+
+// Flexible challenge scoring: 14 per week and 28 per person overall.
+const dates=Array.from({length:28},(_,i)=>new Date(Date.UTC(2026,11,14+i)).toISOString().slice(0,10));
+const otherActivities=['Running','Weightlifting','Hiking','Sprints/Track Workout','Running','Weightlifting','Hiking'];
+const full=dates.flatMap((date,i)=>[{person:p,date,activity:'Throwing',minutes:15},{person:p,date,activity:otherActivities[i%7],minutes:15}]);
+const sum=arr=>arr.reduce((n,l)=>n+l.points,0);
+assert.equal(sum(score(full.slice(0,14))),14);
+assert.equal(sum(score(full)),28);
+assert.equal(sum(score([...full].reverse())),28);
+assert.equal(sum(score(full).filter(l=>l.date>='2026-12-28')),0);
+assert.equal(sum(score(full.filter(l=>l.activity==='Throwing'))),28);
+const p2='p0-1';
+assert.equal(sum(score([...full,...full.map(l=>({...l,person:p2}))])),56);
+// Busy first week, then make up points later.
+const flexible=full.filter(l=>l.date>='2026-12-21'||(l.date==='2026-12-14'&&l.activity==='Throwing'));
+assert.equal(sum(score(flexible)),28);
+assert.equal(sum(score(flexible).filter(l=>l.date>='2027-01-04')),0+0); // cap reached during week 3
+
+context.fullLogs=full;vm.runInContext("state=defaults(); state.logs=fullLogs; today=()=> '2027-01-10'",context);
+context.personId=p;
+assert.equal(vm.runInContext("points(personId,null)",context),28);
+assert.deepEqual(Array.from(vm.runInContext("[START,addDays(START,7),addDays(START,14),LAST].map(w=>points(personId,w))",context)),[14,14,0,0]);
+assert.equal(vm.runInContext("scoredFor(personId,LAST).reduce((s,l)=>s+l.points,0)",context),0);
+// Removing earlier credit makes later workouts eligible again.
+assert.equal(sum(score(full.slice(14)).filter(l=>l.date>='2026-12-28')),14);
+console.log('14-point weekly cap, 28-point overall cap, catch-up, per-player and weekly-view tests passed.');
+
+// Multi-photo workouts: legacy entries, selective edits, caps, captions and ownership.
+const multi=defaults();apply(multi,photoLog,'2026-12-14');const legacyId=multi.logs[0].photoId;delete multi.logs[0].photoIds;
+const multiAction={...photoLog,replace:true,photoItems:[{id:legacyId},...Array.from({length:4},()=>({data:photo}))],photoCaption:'Five pictures'};
+apply(multi,multiAction,'2026-12-14');const five=multi.logs[0].photoIds.slice();assert.equal(five.length,5);assert.equal(five[0],legacyId);assert.equal(new Set(five).size,5);assert.equal(multi.logs[0].photoCaption,'Five pictures');
+assert.throws(()=>apply(multi,{...multiAction,photoItems:[...multiAction.photoItems,{data:photo}]},'2026-12-14'),/up to 5/);
+assert.throws(()=>apply(multi,{...multiAction,photoItems:[{id:legacyId},{id:legacyId}]},'2026-12-14'),/Duplicate/);
+assert.throws(()=>apply(multi,{...multiAction,photoItems:[{id:runId}]},'2026-12-14'),/does not belong/);
+assert.throws(()=>apply(multi,{...multiAction,photoItems:[{data:'invalid'}]},'2026-12-14'),/Invalid photo/);
+apply(multi,{...multiAction,photoItems:undefined,photoMode:'keep'},'2026-12-14');assert.deepEqual(multi.logs[0].photoIds,five);
+apply(multi,{...multiAction,photoItems:[{id:five[1]},{id:five[3]},{data:photo}],photoCaption:undefined},'2026-12-14');assert.equal(multi.logs[0].photoIds.length,3);assert.deepEqual(multi.logs[0].photoIds.slice(0,2),[five[1],five[3]]);assert.equal(multi.logs[0].photoId,five[1]);assert.equal(multi.logs[0].photoCaption,'Five pictures');
+assert.equal(sum(score(multi.logs)),1);
+apply(multi,{...multiAction,photoItems:[]},'2026-12-14');assert.equal(multi.logs[0].photoIds,undefined);assert.equal(multi.logs[0].photoId,undefined);assert.equal(multi.logs[0].photoCaption,undefined);
+console.log('Five-photo cap, legacy compatibility, ownership, selective retention, removal, caption and scoring tests passed.');
