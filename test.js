@@ -108,7 +108,7 @@ console.log('Five-photo cap, legacy compatibility, ownership, selective retentio
 // PT belongs to Strength Focused even for previously saved workouts.
 // Legacy photo category metadata is ignored for display/scoring.
 const ptDates=dates.slice(0,7);
-const ptWeekActivities=['PT','Weightlifting','Hiking','Running','Walking','Biking','Non-Frisbee Sports'];
+const ptWeekActivities=['PT','Weightlifting','Hiking','Running','Walking','Biking','Pilates'];
 const ptWeek=ptDates.flatMap((date,i)=>[
   {person:p,date,activity:'Throwing',minutes:15},
   {person:p,date,activity:ptWeekActivities[i],minutes:15}
@@ -124,10 +124,13 @@ const mixed=[
  savedPt,
  {person:p,date:ptDates[1],activity:'Weightlifting',minutes:30},
  {person:p,date:ptDates[2],activity:'PT',minutes:20},
- {person:p,date:ptDates[3],activity:'Walking',minutes:15}
+ {person:p,date:ptDates[3],activity:'Walking',minutes:15},
+ {person:p,date:ptDates[4],activity:'Climbing',minutes:30},
+ {person:p,date:dates[7],activity:'PT',minutes:20}
 ];
 const savedBefore=JSON.stringify(mixed);
-assert.deepEqual(Array.from(score(mixed),l=>l.points),[1,1,0,1]);
+assert.equal(vm.runInContext("catOf('PT').cap",context),3);
+assert.deepEqual(Array.from(score(mixed),l=>l.points),[1,1,1,1,0,1]);
 assert.equal(JSON.stringify(mixed),savedBefore);
 const ptState=defaults();ptState.logs=[structuredClone(savedPt)];
 apply(ptState,{action:'log',log:{person:p,date:savedPt.date,activity:'PT',minutes:75},replace:true,originalActivity:'PT',photoMode:'keep'},'2026-12-18');
