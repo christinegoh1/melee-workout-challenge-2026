@@ -27,7 +27,7 @@ apply(metaState,{...photoLog,originalActivity:'Running',photoMode:'remove',repla
 console.log('Photo category and caption tests passed.');
 
 // Every current and historical activity maps to a valid category.
-for(const [category,activities] of Object.entries({hi:['Sprints/Track Workout','Sprints / Track Workout','HIIT Workout','Crossfit'],cardio:['Running','Running / Jogging','Biking','Biking / Cycling','Swimming','Swim'],movement:['Non-Frisbee Sports','Hiking','Disc Golf','Dance / Aerobics','Tennis / Pickleball','Hot Yoga'],strength:['Weightlifting','Agility/Plyometrics','Agility / Plyometrics','Climbing','Pilates','Pilates / Barre'],frisbee:['Throwing','League/Pickup','League / Pickup','Goalty'],recovery:['Yoga/Stretching','Yoga / Stretching','PT','Rolling','Walking'],rest:['Rest']})){for(const activity of activities){const x=defaults();apply(x,{...photoLog,log:{...photoLog.log,activity},photoCategory:'other'},'2026-12-14');assert.equal(x.logs[0].photoCategory,category);}}console.log('Automatic category mapping checks passed.');
+for(const [category,activities] of Object.entries({hi:['Sprints/Track Workout','Sprints / Track Workout','HIIT Workout','Crossfit'],cardio:['Running','Running / Jogging','Biking','Biking / Cycling','Swimming','Swim'],movement:['Non-Frisbee Sports','Hiking','Disc Golf','Dance / Aerobics','Tennis / Pickleball','Hot Yoga'],strength:['Weightlifting','Agility/Plyometrics','Agility / Plyometrics','Climbing','Pilates','Pilates / Barre','PT'],frisbee:['Throwing','League/Pickup','League / Pickup','Goalty'],recovery:['Yoga/Stretching','Yoga / Stretching','Rolling','Walking'],rest:['Rest']})){for(const activity of activities){const x=defaults();apply(x,{...photoLog,log:{...photoLog.log,activity},photoCategory:'other'},'2026-12-14');assert.equal(x.logs[0].photoCategory,category);}}console.log('Automatic category mapping checks passed.');
 
 // Shorter workout minimum: 15 minutes across all active categories, rest exempt.
 for (const activity of ['Throwing','Running','Weightlifting','Sprints/Track Workout','Non-Frisbee Sports','Walking','League/Pickup','Running / Jogging']) {
@@ -104,3 +104,34 @@ apply(multi,{...multiAction,photoItems:[{id:five[1]},{id:five[3]},{data:photo}],
 assert.equal(sum(score(multi.logs)),1);
 apply(multi,{...multiAction,photoItems:[]},'2026-12-14');assert.equal(multi.logs[0].photoIds,undefined);assert.equal(multi.logs[0].photoId,undefined);assert.equal(multi.logs[0].photoCaption,undefined);
 console.log('Five-photo cap, legacy compatibility, ownership, selective retention, removal, caption and scoring tests passed.');
+
+// PT belongs to Strength Focused even for previously saved workouts.
+// Legacy photo category metadata is ignored for display/scoring.
+const ptDates=dates.slice(0,7);
+const ptWeekActivities=['PT','Weightlifting','Hiking','Running','Walking','Biking','Non-Frisbee Sports'];
+const ptWeek=ptDates.flatMap((date,i)=>[
+  {person:p,date,activity:'Throwing',minutes:15},
+  {person:p,date,activity:ptWeekActivities[i],minutes:15}
+]);
+assert.equal(sum(score(ptWeek)),14); // seven throws + seven different-day activities
+const ptRestWeek=ptWeek.filter(l=>l.date!==ptDates[6]).concat({person:p,date:ptDates[6],activity:'Rest',minutes:0});
+assert.equal(sum(score(ptRestWeek)),13); // a rest day replaces both active slots
+const savedPt={person:p,date:ptDates[0],activity:'PT',minutes:70,photoId:legacyId,photoIds:[legacyId],photoCategory:'recovery',photoCaption:'Existing PT photo'};
+context.savedPt=savedPt;
+assert.equal(vm.runInContext("catOf('PT').id",context),'strength');
+assert.equal(vm.runInContext("photoCategory(savedPt).id",context),'strength');
+const mixed=[
+ savedPt,
+ {person:p,date:ptDates[1],activity:'Weightlifting',minutes:30},
+ {person:p,date:ptDates[2],activity:'PT',minutes:20},
+ {person:p,date:ptDates[3],activity:'Walking',minutes:15}
+];
+const savedBefore=JSON.stringify(mixed);
+assert.deepEqual(Array.from(score(mixed),l=>l.points),[1,1,0,1]);
+assert.equal(JSON.stringify(mixed),savedBefore);
+const ptState=defaults();ptState.logs=[structuredClone(savedPt)];
+apply(ptState,{action:'log',log:{person:p,date:savedPt.date,activity:'PT',minutes:75},replace:true,originalActivity:'PT',photoMode:'keep'},'2026-12-18');
+assert.equal(ptState.logs[0].photoCategory,'strength');
+assert.deepEqual(ptState.logs[0].photoIds,[legacyId]);
+assert.equal(ptState.logs[0].photoCaption,'Existing PT photo');
+console.log('PT reclassification, legacy photo preservation, shared strength cap, recovery availability, and 14-point week checks passed.');
