@@ -308,3 +308,66 @@ function testWeeklyGoalPresentation(){
  console.log('Weekly goal display, milestone and bonus labels, team averages, overall view and unchanged state passed.');
 }
 testWeeklyGoalPresentation();
+
+// Gallery renders one post for each workout, including independent workouts on the
+// same day. Test shared photo IDs, legacy photos, carousel controls and filters.
+function testGalleryCarousel(){
+ const elements=new Map(),cards=[],opened=[];
+ const get=id=>{
+  if(!elements.has(id))elements.set(id,{value:'all',innerHTML:'',textContent:'',dataset:{},classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},focus(){}});
+  return elements.get(id);
+ };
+ const id=i=>String(i).padStart(8,'0')+'-0000-4000-8000-000000000000';
+ const grid=get('photo-grid');let writes=0,html='';
+ Object.defineProperty(grid,'innerHTML',{get:()=>html,set:value=>{
+   html=value;writes++;cards.length=0;
+   for(const match of value.matchAll(/<article class="photo-card" data-post-index="(\d+)">([\s\S]*?)<\/article>/g)){
+     const buttons=Array.from(match[2].matchAll(/data-photo-index="(\d+)"/g),b=>({dataset:{photoIndex:b[1]}}));
+     const listeners={},track={clientWidth:320,scrollLeft:0,addEventListener:(type,fn)=>listeners[type]=fn,scrollTo({left}){this.scrollLeft=left;listeners.scroll()}};
+     const prev={},next={},counter={};
+     const nodes={'.photo-track':track,'.carousel-prev':prev,'.carousel-next':next,'.carousel-position':counter};
+     cards.push({dataset:{postIndex:match[1]},buttons,track,prev,next,counter,listeners,querySelector:s=>buttons.length>1?nodes[s]:null,querySelectorAll:()=>buttons});
+   }
+ }});
+ grid.querySelectorAll=()=>cards;
+ const display=vm.createContext({console,location:{protocol:'file:'},document:{getElementById:get,querySelectorAll(){return []},addEventListener(){}},window:{scrollTo(){}},setTimeout(){},clearTimeout(){},setInterval(){},capture:(l,i)=>opened.push([l.activity,i])});
+ vm.runInContext(script.replace(/init\(\);\s*$/,''),display);
+ const run=src=>vm.runInContext(src,display);
+ display.fixtures=[
+  {person:'p0-0',date:'2026-12-18',activity:'Hiking',minutes:120,photoIds:[id(1),id(2),id(3)],photoCaption:'Hike caption <safe>'},
+  {person:'p0-0',date:'2026-12-18',activity:'Throwing',minutes:15,photoId:id(4),photoCaption:'Throw caption'},
+  {person:'p1-0',date:'2026-12-21',activity:'Weightlifting',minutes:30,photoIds:[id(5),id(6),id(7),id(8),id(9)],photoCaption:'Lift caption'},
+  {person:'p0-0',date:'2026-12-17',activity:'Running',minutes:15}
+ ];
+ run("state=defaults();state.logs=fixtures;shared=true;openPhoto=(l,i)=>capture(l,i);renderGallery()");
+ const before=run('JSON.stringify(state)');
+ assert.equal(cards.length,3);assert.equal(get('gallery-count').textContent,'3 posts · 9 photos');
+ assert.equal((html.match(/Hike caption/g)||[]).length,1);
+ assert.match(html,/Hike caption &lt;safe&gt;/);
+ assert.equal((html.match(/class="photo-meta"/g)||[]).length,3);
+ assert.equal((html.match(/class="photo-carousel"/g)||[]).length,2);
+ assert.equal(cards[0].buttons.length,5);assert.equal(cards[1].buttons.length,3);assert.equal(cards[2].buttons.length,1);
+ // Arrow clicks and an independent swipe update each post's own position.
+ const lift=cards[0],hike=cards[1],throwing=cards[2];
+ assert.equal(lift.counter.textContent,'1 / 5');assert.equal(lift.prev.disabled,true);
+ hike.next.onclick();assert.equal(hike.counter.textContent,'2 / 3');assert.equal(lift.counter.textContent,'1 / 5');
+ hike.track.scrollLeft=640;hike.listeners.scroll();assert.equal(hike.counter.textContent,'3 / 3');assert.equal(hike.next.disabled,true);
+ hike.buttons[2].onclick();throwing.buttons[0].onclick();assert.deepEqual(opened,[['Hiking',2],['Throwing',0]]);
+ hike.prev.onclick();assert.equal(hike.counter.textContent,'2 / 3');
+ let prevented=false;hike.listeners.keydown({key:'ArrowLeft',preventDefault(){prevented=true}});
+ assert.equal(prevented,true);assert.equal(hike.counter.textContent,'1 / 3');
+ // No periodic refresh reset when nothing has changed.
+ hike.next.onclick();run('renderGallery()');assert.equal(writes,1);assert.equal(hike.counter.textContent,'2 / 3');
+ assert.equal(run('JSON.stringify(state)'),before);
+ get('gallery-category').value='movement';run('renderGallery()');
+ assert.equal(cards.length,1);assert.equal(get('gallery-count').textContent,'1 post · 3 photos');
+ get('gallery-category').value='all';get('gallery-week').value='2026-12-14';run('renderGallery()');
+ assert.equal(cards.length,2);assert.equal(get('gallery-count').textContent,'2 posts · 4 photos');
+ get('gallery-group').value='g1';run('renderGallery()');assert.equal(cards.length,0);assert.equal(get('gallery-count').textContent,'0 posts · 0 photos');
+ // Local/demo photo arrays and the original singular photo field.
+ get('gallery-group').value='all';get('gallery-week').value='all';
+ run("shared=false;state.logs=[{person:'p0-0',date:'2026-12-18',activity:'Hiking',minutes:20,photos:['data:image/jpeg;base64,AAAA','data:image/jpeg;base64,BBBB']},{person:'p0-0',date:'2026-12-18',activity:'Throwing',minutes:15,photo:'data:image/jpeg;base64,CCCC'}];renderGallery()");
+ assert.equal(cards.length,2);assert.equal(get('gallery-count').textContent,'2 posts · 3 photos');
+ console.log('Gallery grouping, shared and legacy photos, one caption per workout, carousel navigation, filters and unchanged state passed.');
+}
+testGalleryCarousel();
