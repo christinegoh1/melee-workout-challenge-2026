@@ -38,19 +38,34 @@ for (const activity of ['Throwing','Running','Weightlifting','Sprints/Track Work
 const shortRest=defaults();apply(shortRest,{action:'log',log:{person:p,date:'2026-12-14',activity:'Rest',minutes:0}},'2026-12-14');assert.equal(shortRest.logs[0].minutes,0);
 console.log('15-minute minimum and rest exemption checks passed.');
 
-// Two independent daily slots. Explicit edit can move an entry if its destination is empty.
+// Different activities on the same date are independent; an explicit edit cannot overwrite another activity.
 const dual=defaults(), entry=(activity,date='2026-12-14')=>({action:'log',log:{person:p,date,activity,minutes:15}});
 apply(dual,{...photoLog,photoCaption:'Throw photo'},'2026-12-14');const throwId=dual.logs[0].photoId;
 apply(dual,{...entry('Running'),photoMode:'replace',photo,photoCaption:'Run photo'},'2026-12-14');const runId=dual.logs.find(l=>l.activity==='Running').photoId;
 assert.equal(dual.logs.length,2);assert.notEqual(throwId,runId);
-assert.throws(()=>apply(dual,entry('Weightlifting'),'2026-12-14'),/already exists/);
-assert.throws(()=>apply(dual,entry('Rest'),'2026-12-14'),/rest cannot/);
-assert.throws(()=>apply(dual,{...entry('Throwing'),replace:true,originalActivity:'Running'},'2026-12-14'),/Only one/);
+apply(dual,{...entry('Weightlifting'),photoMode:'replace',photo,photoCaption:'Lift photo'},'2026-12-14');
+const liftId=dual.logs.find(l=>l.activity==='Weightlifting').photoId;
+assert.equal(dual.logs.length,3);
+assert.notEqual(liftId,runId);assert.notEqual(liftId,throwId);
+assert.throws(()=>apply(dual,entry('Running'),'2026-12-14'),/already exists/);
+assert.throws(()=>apply(dual,entry('Running / Jogging'),'2026-12-14'),/already exists/);
+assert.throws(()=>apply(dual,entry('Rest'),'2026-12-14'),/rest cannot/i);
+assert.throws(()=>apply(dual,{...entry('Throwing'),replace:true,originalActivity:'Running'},'2026-12-14'),/already exists/);
+assert.throws(()=>apply(dual,{...entry('Weightlifting'),replace:true,originalActivity:'Running'},'2026-12-14'),/already exists/);
+assert.throws(()=>apply(dual,{...entry('Running'),replace:true,photoItems:[{id:liftId}]},'2026-12-14'),/does not belong/);
+assert.equal(dual.logs.find(l=>l.activity==='Running').photoId,runId);
+assert.equal(dual.logs.find(l=>l.activity==='Weightlifting').photoId,liftId);
 assert.throws(()=>apply(dual,{action:'delete',person:p,date:'2026-12-14'},'2026-12-14'),/specific workout/);
-apply(dual,{...entry('Weightlifting'),originalActivity:'Running',replace:true,photoMode:'keep'},'2026-12-14');assert.equal(dual.logs.find(l=>l.activity==='Weightlifting').photoId,runId);assert.equal(dual.logs.find(l=>l.activity==='Throwing').photoId,throwId);
-apply(dual,{action:'delete',person:p,date:'2026-12-14',activity:'Weightlifting'},'2026-12-14');assert.equal(dual.logs.length,1);assert.equal(dual.logs[0].photoId,throwId);
+apply(dual,{...entry('Biking'),originalActivity:'Running',replace:true,photoMode:'keep'},'2026-12-14');
+assert.equal(dual.logs.find(l=>l.activity==='Biking').photoId,runId);
+assert.equal(dual.logs.find(l=>l.activity==='Throwing').photoId,throwId);
+assert.equal(dual.logs.find(l=>l.activity==='Weightlifting').photoId,liftId);
+apply(dual,{action:'delete',person:p,date:'2026-12-14',activity:'Weightlifting'},'2026-12-14');
+assert.equal(dual.logs.length,2);
+assert.equal(dual.logs.find(l=>l.activity==='Throwing').photoId,throwId);
+assert.equal(dual.logs.find(l=>l.activity==='Biking').photoId,runId);
 apply(dual,entry('Rest','2026-12-15'),'2026-12-15');apply(dual,{...entry('Throwing','2026-12-15'),replace:true},'2026-12-15');assert.equal(dual.logs.filter(l=>l.date==='2026-12-15').length,1);assert.equal(dual.logs.find(l=>l.date==='2026-12-15').activity,'Throwing');
-console.log('Two-workout validation, independent photos, edits and deletes passed.');
+console.log('Multi-workout validation, independent photos, duplicate prevention, edits and deletes passed.');
 
 // Test actual browser scoring function, not a duplicate implementation.
 const fs=require('node:fs'),vm=require('node:vm');const script=fs.readFileSync('public/index.html','utf8').split('<script>')[1].split('</script>')[0];
@@ -60,7 +75,7 @@ const score=arr=>{context.input=arr;return vm.runInContext('scored(input)',conte
 assert.equal(score(logs).reduce((n,l)=>n+l.points,0),11);
 assert.equal(score(logs.filter(l=>l.activity==='Throwing')).reduce((n,l)=>n+l.points,0),7);
 assert.equal(score(logs.filter(l=>l.date==='2026-12-14')).reduce((n,l)=>n+l.points,0),2);
-assert.equal(score([entry('Running').log,entry('Weightlifting').log]).reduce((n,l)=>n+l.points,0),1);
+assert.equal(score([entry('Running').log,entry('Weightlifting').log]).reduce((n,l)=>n+l.points,0),2);
 assert.equal(score([entry('Throwing').log,entry('Rest').log]).reduce((n,l)=>n+l.points,0),1);
 assert.equal(score([...logs,...logs.map(l=>({...l,date:l.date.replace(/-(\d+)$/,(_,d)=>'-'+(Number(d)+7))}))]).reduce((n,l)=>n+l.points,0),22);
 console.log('Frontend weekly, daily, rest and multiweek scoring checks passed.');
@@ -138,3 +153,158 @@ assert.equal(ptState.logs[0].photoCategory,'strength');
 assert.deepEqual(ptState.logs[0].photoIds,[legacyId]);
 assert.equal(ptState.logs[0].photoCaption,'Existing PT photo');
 console.log('PT reclassification, legacy photo preservation, shared strength cap, recovery availability, and 14-point week checks passed.');
+
+// Extra daily activities stay logged, but cannot exceed the daily points cap.
+const dailyFixture=defaults();
+for(const activity of ['Running','Weightlifting','PT','Hiking','Throwing'])apply(dailyFixture,entry(activity),'2026-12-14');
+assert.equal(dailyFixture.logs.length,5);
+const dailyBefore=JSON.stringify(dailyFixture);
+const dailyScore=score(dailyFixture.logs);
+assert.equal(sum(dailyScore),2);
+assert.equal(dailyScore.find(l=>l.activity==='Throwing').points,1);
+assert.equal(dailyScore.find(l=>l.activity==='Running').points,1);
+assert.equal(dailyScore.find(l=>l.activity==='Weightlifting').points,0);
+assert.equal(sum(score(dailyFixture.logs.filter(l=>l.activity!=='Throwing'))),2);
+assert.equal(sum(score([entry('Running').log,entry('Running / Jogging').log,entry('Running').log])),1);
+assert.equal(JSON.stringify(dailyFixture),dailyBefore);
+const restFixture=defaults();
+apply(restFixture,entry('Rest'),'2026-12-14');
+apply(restFixture,{...entry('PT'),replace:true},'2026-12-14');
+apply(restFixture,entry('Walking'),'2026-12-14');
+assert.equal(restFixture.logs.length,2);
+assert.throws(()=>apply(restFixture,{...entry('Rest'),replace:true},'2026-12-14'),/Rest cannot/);
+assert.equal(sum(score(restFixture.logs)),2);
+// When an earlier activity is over its category cap, the next eligible one
+// earns credit, still limited to two per day.
+const crowded=[entry('Running',dates[0]).log,entry('Biking',dates[1]).log,entry('Running',dates[2]).log,entry('PT',dates[2]).log,entry('Hiking',dates[2]).log,entry('Walking',dates[2]).log];
+const crowdedScores=score(crowded).filter(l=>l.date===dates[2]);
+assert.deepEqual(Array.from(crowdedScores,l=>l.points),[0,1,1,0]);
+// Four weeks of non-throwing activity can also satisfy 14/week but never exceed 28 overall.
+// Use a week with valid categories and 14 distinct eligible activities across seven days:
+const noThrowWeek=[['Running','Weightlifting'],['PT','Hiking'],['Biking','Pilates'],['Non-Frisbee Sports','Walking'],['Sprints/Track Workout','League/Pickup'],['HIIT Workout','League/Pickup'],['Goalty','League/Pickup']];
+const noThrowLogs=dates.flatMap((date,i)=>noThrowWeek[i%7].map(activity=>({person:p,date,activity,minutes:15})));
+assert.equal(sum(score(noThrowLogs.slice(0,14))),14);
+assert.equal(sum(score(noThrowLogs)),28);
+console.log('Multi-activity scoring, two/day without throwing, throwing priority, aliases, automatic cap eligibility and 14/28 limits passed.');
+
+// Exercise the actual frontend's workout form and API payload with synthetic state.
+// Test-only DOM and fetch adapter; never calls a production database.
+async function testWorkoutForm(){
+  const elements=new Map();
+  const element=id=>{
+    if(!elements.has(id)){
+      elements.set(id,{value:'',dataset:{},innerHTML:'',textContent:'',disabled:false,classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},focus(){}});
+    }
+    return elements.get(id);
+  };
+  const server=defaults();
+  apply(server,{...entry('Running'),photoMode:'replace',photo,photoCaption:'Run photo'},'2026-12-19');
+  apply(server,{...entry('Weightlifting'),photoMode:'replace',photo,photoCaption:'Lift photo'},'2026-12-19');
+  const runPhoto=server.logs[0].photoId,liftPhoto=server.logs[1].photoId;
+  const requests=[];
+  const browser=vm.createContext({
+    console,location:{protocol:'https:'},document:{getElementById:element,querySelectorAll(){return []},addEventListener(){}},
+    window:{scrollTo(){}},setTimeout(){},clearTimeout(){},setInterval(){},confirm(){return true},
+    fetch:async (url,options)=>{
+      assert.equal(url,'/api/action');
+      const request=JSON.parse(options.body);requests.push(request);
+      try{return {ok:true,json:async()=>structuredClone(apply(server,request,'2026-12-19'))}}
+      catch(e){return {ok:false,json:async()=>({error:e.message})}}
+    }
+  });
+  browser.initialState=structuredClone(server);
+  const execute=src=>vm.runInContext(src,browser);
+  execute(script.replace(/init\(\);\s*$/,''));
+  execute("state=initialState;shared=true;selectedPerson='p0-0';today=()=> '2026-12-19';tab='log';render=()=>preview()");
+  element('date').value='2026-12-14';element('duration').value='30';
+  element('activity').value='Running';execute('preview()');
+  assert.equal(element('submit-workout').textContent,'Save changes');
+  assert.equal(execute('draftPhotos[0].id'),runPhoto);
+  element('activity').value='Weightlifting';execute('preview()');
+  assert.equal(execute('draftPhotos[0].id'),liftPhoto);
+  element('activity').value='Hiking';execute('preview()');
+  assert.equal(execute('draftPhotos.length'),0);
+  assert.equal(element('submit-workout').textContent,'Save workout');
+  assert.equal(element('submit-workout').disabled,false);
+  assert.match(element('preview').textContent,/0 points for this activity/);
+  execute("draftPhotos=[{data:"+JSON.stringify(photo)+"}]; $('photo-caption').value='Hike photo'");
+  await execute("$('workout').onsubmit({preventDefault(){}})");
+  assert.equal(requests.length,1);assert.equal(requests[0].replace,false);
+  assert.equal(server.logs.length,3);
+  const hikePhoto=server.logs.find(l=>l.activity==='Hiking').photoId;
+  assert.equal(server.logs.find(l=>l.activity==='Running').photoId,runPhoto);
+  assert.equal(server.logs.find(l=>l.activity==='Weightlifting').photoId,liftPhoto);
+  assert.equal(server.logs.find(l=>l.activity==='Hiking').photoCaption,'Hike photo');
+  // Edit the running duration without moving or affecting the other activities.
+  execute("tab='log';editTarget={person:'p0-0',date:'2026-12-14',activity:'Running'};resetPhotoDraft()");
+  element('activity').value='Running';element('duration').value='50';execute('preview()');
+  assert.equal(execute('draftPhotos[0].id'),runPhoto);
+  await execute("$('workout').onsubmit({preventDefault(){}})");
+  assert.equal(requests.length,2);assert.equal(requests[1].originalActivity,'Running');
+  assert.equal(server.logs[0].minutes,50);
+  assert.equal(server.logs[0].photoId,runPhoto);
+  assert.equal(server.logs[1].photoId,liftPhoto);
+  assert.equal(server.logs[2].photoId,hikePhoto);
+  console.log('Workout-form preview, separate photo drafts, saving extra workouts, and safe edits passed.');
+}
+testWorkoutForm().catch(error=>{console.error(error);process.exitCode=1});
+
+// Goal display is separate from the actual scoring maximums.
+function testWeeklyGoalPresentation(){
+ const elements=new Map();
+ const get=id=>{
+  if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',dataset:{},classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},focus(){}});
+  return elements.get(id);
+ };
+ const display=vm.createContext({console,location:{protocol:'file:'},document:{getElementById:get,querySelectorAll(){return []},addEventListener(){}},window:{scrollTo(){}},setTimeout(){},clearTimeout(){},setInterval(){}});
+ vm.runInContext(script.replace(/init\(\);\s*$/,''),display);
+ const run=src=>vm.runInContext(src,display);
+ assert.equal(run('WEEK_GOAL'),7);
+ assert.equal(run('WEEK_MAX'),14);
+ assert.equal(run('CHALLENGE_MAX'),28);
+ const card=(n,total=n)=>run('weeklyGoalStat('+n+','+total+')');
+ assert.match(card(0),/7 points to the weekly goal/);
+ assert.match(card(6),/1 point to the weekly goal/);
+ assert.match(card(7),/<b>7<\/b><span class="goal-denom">\/ 7 point goal/);
+ assert.match(card(7),/Weekly goal reached!/);
+ assert.match(card(7),/width:100%/);
+ assert.match(card(7),/Weekly maximum: 14 points/);
+ assert.match(card(10),/Ahead of goal!/);
+ assert.match(card(10),/3 points above the weekly goal/);
+ assert.match(card(14),/7 points above the weekly goal/);
+ assert.match(card(0,28),/Challenge goal reached!/);
+ assert.doesNotMatch(card(0,28),/7 points to the weekly goal/);
+ // Build a real weekly leaderboard using unequal team sizes and actual logs.
+ display.sampleDates=dates;
+ display.sampleWeek=ptWeekActivities;
+ run(`state=defaults(); today=()=> '2026-12-20';period='week';selectedWeek=START;
+ for(const [i,g] of state.groups.entries()){
+   const count=i===0?7:i===1?10:i===2?14:3;
+   for(const p of g.players){for(let j=0;j<7;j++){
+     const date=sampleDates[j];
+     if(j<Math.min(7,count))state.logs.push({person:p.id,date,activity:'Throwing',minutes:15});
+     if(j<count-7)state.logs.push({person:p.id,date,activity:sampleWeek[j],minutes:15});
+   }}
+ }
+ selectedPerson=state.groups[0].players[0].id;personalWeek=START;renderBoard();renderProgress();`);
+ const before=run('JSON.stringify(state)');
+ assert.match(get('race-ticks').innerHTML,/left:50%">7 goal/);
+ assert.match(get('race-lanes').innerHTML,/aria-valuenow="7.00"/);
+ assert.match(get('race-lanes').innerHTML,/Goal met/);
+ assert.match(get('race-lanes').innerHTML,/Ahead!/);
+ assert.match(get('race-lanes').innerHTML,/class="race-goal-marker"/);
+ assert.match(get('race-lanes').innerHTML,/aria-valuemax="14"/);
+ assert.match(get('teams').innerHTML,/Weekly goal reached!/);
+ assert.match(get('teams').innerHTML,/\+3.00 pts\/player above goal/);
+ assert.match(get('personal-stats').innerHTML,/Weekly goal reached!/);
+ assert.doesNotMatch(get('personal-stats').innerHTML,/<b>7\/14<\/b>/);
+ // Switch to overall view and confirm it still runs from 0 to 28.
+ run("period='all';renderBoard()");
+ assert.match(get('race-lanes').innerHTML,/aria-valuemax="28"/);
+ assert.doesNotMatch(get('race-lanes').innerHTML,/class="race-goal-marker"/);
+ assert.doesNotMatch(get('race-ticks').innerHTML,/7 goal/);
+ assert.match(get('race-goal').textContent,/Challenge goal: 28/);
+ assert.equal(run('JSON.stringify(state)'),before);
+ console.log('Weekly goal display, milestone and bonus labels, team averages, overall view and unchanged state passed.');
+}
+testWeeklyGoalPresentation();
