@@ -23,7 +23,7 @@ apply(metaState,{...photoLog,photoMode:'keep',replace:true},'2026-12-14');assert
 apply(metaState,{...withMeta,photoMode:'keep',replace:true,photoCategory:'bad'},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,'frisbee');assert.throws(()=>apply(metaState,{...withMeta,replace:true,photoCaption:'a'.repeat(301)},'2026-12-14'));
 apply(metaState,{...withMeta,photoMode:'keep',replace:true,photoCaption:'',photoCategory:'other'},'2026-12-14');assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoCategory,'frisbee');assert.equal(metaState.logs[0].photoId,mid);
 apply(metaState,{...photoLog,log:{...photoLog.log,activity:'Running'},originalActivity:'Throwing',photoMode:'keep',replace:true,photoCaption:'New caption'},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,'cardio');assert.equal(metaState.logs[0].photoId,mid);assert.equal(metaState.logs[0].photoCaption,'New caption');
-apply(metaState,{...photoLog,originalActivity:'Running',photoMode:'remove',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,undefined);assert.equal(metaState.logs[0].photoCaption,undefined);assert.equal(metaState.logs[0].photoId,undefined);
+apply(metaState,{...photoLog,originalActivity:'Running',photoMode:'remove',replace:true},'2026-12-14');assert.equal(metaState.logs[0].photoCategory,undefined);assert.equal(metaState.logs[0].photoCaption,'New caption');assert.equal(metaState.logs[0].photoId,undefined);
 console.log('Photo category and caption tests passed.');
 
 // Every current and historical activity maps to a valid category.
@@ -117,7 +117,7 @@ assert.throws(()=>apply(multi,{...multiAction,photoItems:[{data:'invalid'}]},'20
 apply(multi,{...multiAction,photoItems:undefined,photoMode:'keep'},'2026-12-14');assert.deepEqual(multi.logs[0].photoIds,five);
 apply(multi,{...multiAction,photoItems:[{id:five[1]},{id:five[3]},{data:photo}],photoCaption:undefined},'2026-12-14');assert.equal(multi.logs[0].photoIds.length,3);assert.deepEqual(multi.logs[0].photoIds.slice(0,2),[five[1],five[3]]);assert.equal(multi.logs[0].photoId,five[1]);assert.equal(multi.logs[0].photoCaption,'Five pictures');
 assert.equal(sum(score(multi.logs)),1);
-apply(multi,{...multiAction,photoItems:[]},'2026-12-14');assert.equal(multi.logs[0].photoIds,undefined);assert.equal(multi.logs[0].photoId,undefined);assert.equal(multi.logs[0].photoCaption,undefined);
+apply(multi,{...multiAction,photoItems:[]},'2026-12-14');assert.equal(multi.logs[0].photoIds,undefined);assert.equal(multi.logs[0].photoId,undefined);assert.equal(multi.logs[0].photoCaption,'Five pictures');
 console.log('Five-photo cap, legacy compatibility, ownership, selective retention, removal, caption and scoring tests passed.');
 
 // PT belongs to Strength Focused even for previously saved workouts.
@@ -371,3 +371,276 @@ function testGalleryCarousel(){
  console.log('Gallery grouping, shared and legacy photos, one caption per workout, carousel navigation, filters and unchanged state passed.');
 }
 testGalleryCarousel();
+
+// Admin-only excused ranges modify availability, never the stored workout/photo history.
+{
+ const e=defaults(), person='p1-0';
+ const mark={action:'excuse',person,start:'2026-12-21',end:'2026-12-27',pin:'test'};
+ apply(e,{...photoLog,log:{...photoLog.log,person,date:'2026-12-20'}},'2026-12-21');
+ apply(e,{action:'log',log:{person,date:'2026-12-21',activity:'Rest',minutes:0}},'2026-12-21');
+ const history=JSON.stringify(e.logs),roster=JSON.stringify(e.groups);
+ assert.throws(()=>apply(e,{...mark,pin:'wrong'},'2026-12-21'),/Incorrect admin PIN/);
+ assert.throws(()=>apply(e,{...mark,start:'2026-12-20'},'2026-12-21'),/includes a logged workout/);
+ assert.throws(()=>apply(e,{...mark,start:'2026-12-13'},'2026-12-21'),/valid date range/);
+ assert.throws(()=>apply(e,{...mark,end:'2026-12-20'},'2026-12-21'),/valid date range/);
+ assert.throws(()=>apply(e,{...mark,end:'2027-02-01'},'2026-12-21'),/valid date range/);
+ assert.throws(()=>apply(e,{...mark,person:'fake'},'2026-12-21'),/Unknown player/);
+ apply(e,mark,'2026-12-21');
+ assert.deepEqual(e.excused,[{person,start:mark.start,end:mark.end}]);
+ assert.equal(JSON.stringify(e.logs),history);assert.equal(JSON.stringify(e.groups),roster);
+ assert.throws(()=>apply(e,mark,'2026-12-21'),/overlapping excused range/);
+ assert.throws(()=>apply(e,{action:'log',log:{person,date:'2026-12-21',activity:'Throwing',minutes:15}},'2026-12-21'),/Excused recovery/);
+ assert.throws(()=>apply(e,{action:'log',log:{person,date:'2026-12-21',activity:'Rest',minutes:0},replace:true},'2026-12-21'),/Excused recovery/);
+ const teams=structuredClone(e.groups);teams[1].name='Renamed team';
+ apply(e,{action:'settings',groups:teams,pin:'test'},'2026-12-21');
+ assert.equal(e.excused.length,1);assert.equal(JSON.stringify(e.logs),history);
+ assert.throws(()=>apply(e,{...mark,action:'unexcuse',pin:'wrong'},'2026-12-21'),/Incorrect admin PIN/);
+ apply(e,{...mark,action:'unexcuse'},'2026-12-21');
+ assert.equal(e.excused.length,0);assert.equal(JSON.stringify(e.logs),history);
+ console.log('Admin excused dates authorization, validation, range conflicts, roster and workout/photo preservation passed.');
+}
+function testExcusedScoring(){
+ const elements=new Map();
+ const get=id=>{
+  if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',dataset:{},classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},focus(){}});
+  return elements.get(id);
+ };
+ const display=vm.createContext({console,location:{protocol:'file:'},document:{getElementById:get,querySelectorAll(){return []},addEventListener(){}},window:{scrollTo(){}},setTimeout(){},clearTimeout(){},setInterval(){}});
+ vm.runInContext(script.replace(/init\(\);\s*$/,''),display);
+ const run=src=>vm.runInContext(src,display);
+ run("state=defaults();today=()=> '2026-12-20';selectedWeek=START;personalWeek=START;period='week';state.excused=[{person:'p1-0',start:START,end:'2026-12-20'}];state.logs.push({person:'p1-0',date:START,activity:'Rest',minutes:0});for(const p of state.groups[1].players.slice(1))for(let j=0;j<7;j++)state.logs.push({person:p.id,date:addDays(START,j),activity:'Throwing',minutes:15});");
+ const before=run('JSON.stringify(state)');
+ assert.equal(run("points('p1-0',START)"),0);
+ assert.equal(run("scoredFor('p1-0',START).filter(l=>l.excused).length"),7);
+ assert.equal(run("teamStats(state.groups[1],1,START).eligiblePlayers"),3);
+ assert.equal(run("teamStats(state.groups[1],1,START).avg"),7);
+ assert.equal(run("teamStats(state.groups[1],1,null).eligiblePlayers"),3.75);
+ assert.equal(run("teamStats(state.groups[1],1,null).avg"),21/3.75);
+ run("selectedPerson='p1-0';renderBoard();renderProgress()");
+ assert.match(get('race-lanes').innerHTML,/3 eligible equiv\./);
+ assert.match(get('race-lanes').innerHTML,/aria-valuenow="7.00"/);
+ assert.match(get('teams').innerHTML,/Excused/);
+ assert.match(get('personal-stats').innerHTML,/No workouts needed this week/);
+ assert.match(get('history').innerHTML,/🤕 Excused recovery/);
+ assert.doesNotMatch(get('history').innerHTML,/data-edit=/);
+ assert.equal(run('JSON.stringify(state)'),before);
+ // Partial week: four players with one excused for three days -> 25 eligible player-days.
+ run("state.excused[0].end='2026-12-16';for(let j=3;j<7;j++)state.logs.push({person:'p1-0',date:addDays(START,j),activity:'Throwing',minutes:15})");
+ assert.equal(run("teamStats(state.groups[1],1,START).eligiblePlayers"),25/7);
+ assert.equal(run("teamStats(state.groups[1],1,START).total"),25);
+ assert.ok(Math.abs(run("teamStats(state.groups[1],1,START).avg")-7)<1e-10);
+ assert.equal(run("excusedCount('p1-0',START)"),3);
+ assert.equal(run("points('p1-0',START)"),4);
+ run("renderProgress()");
+ assert.match(get('personal-stats').innerHTML,/\/ 4 point goal/);
+ assert.match(get('excused-progress-note').textContent,/3 excused days/);
+ assert.match(run("invalid({person:'p1-0',date:START,activity:'Throwing',minutes:15})"),/Excused recovery/);
+ // Fully excused team is not ranked, and all old entries are retained.
+ run("state=defaults();state.excused=state.groups[0].players.map(p=>({person:p.id,start:START,end:END}));renderBoard()");
+ assert.equal(run("teamStats(state.groups[0],0,START).eligibleDays"),0);
+ assert.equal(run("teamStats(state.groups[0],0,null).avg"),0);
+ assert.match(get('race-lanes').innerHTML,/aria-label="Team 1"[\s\S]*?<b>—<\/b><span>Excused<\/span>/);
+ assert.match(get('teams').innerHTML,/No eligible player-days/);
+ // Legacy state has no new field and retains prior scoring behavior.
+ run("state=defaults();");
+ assert.equal(run("excusedCount('p1-0',START)"),0);
+ assert.equal(run("teamStats(state.groups[1],1,START).eligiblePlayers"),4);
+ console.log('Excused day scoring, date-weighted weekly/overall team eligibility, progress UI, full-team exclusion, and legacy state passed.');
+}
+testExcusedScoring();
+
+// Self-service recovery is a separate one-day action, not a workout or a range.
+{
+ const s=defaults(),person='p1-0',date='2026-12-18',now='2026-12-21';
+ apply(s,{action:'log',log:{person,date,activity:'Rest',minutes:0}},now);
+ const prior=JSON.stringify(s.logs);
+ const mark={action:'excuse-day',person,date};
+ for(const bad of ['2026-12-13','2026-12-22','2026-12-32','2027-01-11'])assert.throws(()=>apply(s,{...mark,date:bad},now),/challenge date/);
+ assert.throws(()=>apply(s,{...mark,person:'missing'},now),/Unknown player/);
+ apply(s,mark,now);assert.deepEqual(s.excused,[{person,start:date,end:date,source:'player'}]);
+ assert.equal(JSON.stringify(s.logs),prior);
+ assert.throws(()=>apply(s,mark,now),/already excused/);
+ assert.throws(()=>apply(s,{action:'log',log:{person,date,activity:'Throwing',minutes:15}},now),/Excused recovery/);
+ apply(s,{...mark,action:'unexcuse-day'},now);
+ assert.equal(s.excused.length,0);assert.equal(JSON.stringify(s.logs),prior);
+ apply(s,{...mark,date:'2026-12-20'},now);
+ apply(s,{...mark,date:'2026-12-21'},now);
+ assert.equal(s.excused.length,2);
+ // No double-excusing and no removal of admin ranges by a non-admin user.
+ apply(s,{action:'excuse',person,start:'2026-12-22',end:'2026-12-28',pin:'test'},now);
+ assert.throws(()=>apply(s,{...mark,date:'2026-12-22'},'2026-12-23'),/already excused/);
+ assert.throws(()=>apply(s,{...mark,action:'unexcuse-day',date:'2026-12-22'},'2026-12-23'),/admin-set range/);
+ apply(s,{action:'excuse',person,start:'2026-12-19',end:'2026-12-19',pin:'test'},now);
+ assert.throws(()=>apply(s,{...mark,action:'unexcuse-day',date:'2026-12-19'},now),/admin-set range/);
+ // Admin can remove a self-logged day as well.
+ apply(s,{action:'unexcuse',person,start:'2026-12-20',end:'2026-12-20',pin:'test'},now);
+ assert.equal(s.excused.some(r=>r.start==='2026-12-20'),false);
+ // No workouts or photos are deleted/reclassified by marking.
+ apply(s,{action:'log',log:{person,date:'2026-12-17',activity:'Throwing',minutes:15},photoMode:'replace',photo},now);
+ const withPhoto=JSON.stringify(s.logs);
+ assert.throws(()=>apply(s,{...mark,date:'2026-12-17'},now),/active workout/);
+ assert.equal(JSON.stringify(s.logs),withPhoto);
+ console.log('Player self-excuse and removal, one-day validation, admin-range protection and existing photo preservation passed.');
+}
+
+async function testSelfExcusedForm(){
+ const elements=new Map(),requests=[];
+ const get=id=>{
+  if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textContent:'',dataset:{},disabled:false,classes:new Set(),classList:{toggle(name,on){const c=elements.get(id).classes;if(on)c.add(name);else c.delete(name)},add(){},remove(){}},querySelectorAll(){return []},focus(){}});
+  return elements.get(id);
+ };
+ const server=defaults();
+ apply(server,{action:'log',log:{person:'p1-0',date:'2026-12-17',activity:'Running',minutes:30},photoMode:'replace',photo},'2026-12-21');
+ apply(server,{action:'excuse',person:'p1-0',start:'2026-12-19',end:'2026-12-20',pin:'test'},'2026-12-21');
+ const history=JSON.stringify(server.logs);
+ const ctx=vm.createContext({console,location:{protocol:'https:'},document:{getElementById:get,querySelectorAll(){return []},addEventListener(){}},window:{scrollTo(){}},setTimeout(){},clearTimeout(){},setInterval(){},confirm(){return true},
+  fetch:async(url,o)=>{
+   const a=JSON.parse(o.body);requests.push(a);
+   try{return {ok:true,json:async()=>structuredClone(apply(server,a,'2026-12-21'))}}catch(e){return {ok:false,json:async()=>({error:e.message})}}
+  }
+ });
+ ctx.initialState=structuredClone(server);
+ const run=src=>vm.runInContext(src,ctx);
+ run(script.replace(/init\(\);\s*$/,''));
+ run("state=initialState;shared=true;selectedPerson='p1-0';today=()=> '2026-12-21';tab='log';render=()=>preview()");
+ get('activity').value='Excused recovery';get('date').value='2026-12-18';get('duration').value='';
+ run('preview()');
+ assert.equal(get('submit-workout').textContent,'Mark excused day');
+ assert.equal(get('submit-workout').disabled,false);
+ assert.equal(get('duration-label').classes.has('hidden'),true);
+ assert.equal(get('workout-upload').classes.has('hidden'),false);
+ assert.match(get('preview').textContent,/0 points; this date is excluded/);
+ get('photo-caption').value='Taking it easy';run('draftPhotos=[{data:'+JSON.stringify(photo)+'}]');
+ await run("$('workout').onsubmit({preventDefault(){}})");
+ assert.deepEqual(requests[0],{action:'excuse-day',person:'p1-0',date:'2026-12-18',photoItems:[{data:photo}],photoCaption:'Taking it easy'});
+ assert.equal(server.excused.find(r=>r.start==='2026-12-18').photoCaption,'Taking it easy');
+ assert.equal(JSON.stringify(server.logs),history);
+ assert.equal(run("excusedCount('p1-0',START)"),3);
+ assert.equal(run("teamStats(state.groups[1],1,START).eligiblePlayers"),25/7);
+ assert.equal(get('remove-excused-day').classes.has('hidden'),false);
+ run("personalWeek=START;renderProgress()");
+ assert.match(get('history').innerHTML,/data-remove-excused=/);
+ run("profilePerson='p1-0';profileWeek=START;renderProgress();profilePerson=null");
+ assert.doesNotMatch(get('history').innerHTML,/data-remove-excused=/);
+ const assigned=server.excused.find(r=>r.start==='2026-12-18').photoId;
+ assert.equal(get('photo-caption').value,'Taking it easy');get('photo-caption').value='New recovery caption';
+ await run("$('workout').onsubmit({preventDefault(){}})");
+ assert.deepEqual(requests[1],{action:'edit-excuse-day',person:'p1-0',date:'2026-12-18',photoItems:[{id:assigned}],photoCaption:'New recovery caption'});
+ assert.equal(server.excused.find(r=>r.start==='2026-12-18').photoCaption,'New recovery caption');
+ await run("$('remove-excused-day').onclick()");
+ assert.deepEqual(requests[2],{action:'unexcuse-day',person:'p1-0',date:'2026-12-18'});
+ assert.equal(run("excusedCount('p1-0',START)"),2);
+ assert.equal(JSON.stringify(server.logs),history);
+ get('date').value='2026-12-19';run('preview()');
+ assert.equal(get('remove-excused-day').classes.has('hidden'),true);
+ assert.match(get('excused-log-note').textContent,/Ask an admin/);
+ get('date').value='2026-12-17';run('preview()');
+ assert.equal(get('submit-workout').disabled,true);
+ assert.match(get('preview').textContent,/active workout is already logged/);
+ console.log('Self-service workout dropdown, payload, optional photo and hidden duration fields, undo and read-only profile tests passed.');
+}
+testSelfExcusedForm().catch(err=>{console.error(err);process.exitCode=1});
+
+// Caption-only entries keep the same points as the matching activity. Photos and
+// captions can be independently added, removed or edited, including excused days.
+{
+ const c=defaults(),person='p0-0',date='2026-12-18',now='2026-12-21';
+ const a={action:'log',log:{person,date,activity:'Running',minutes:30}};
+ apply(c,{...a,photoCaption:'  Caption without image  '},now);
+ assert.equal(c.logs[0].photoCaption,'Caption without image');assert.equal(c.logs[0].photoId,undefined);
+ assert.throws(()=>apply(c,{...a,replace:true,photoCaption:'x'.repeat(301)},now),/300 characters/);
+ assert.throws(()=>apply(c,{...a,replace:true,photoCaption:42},now),/Caption must/);
+ apply(c,{...a,replace:true,photoItems:[{data:photo}]},now);const id=c.logs[0].photoId;
+ assert.equal(c.logs[0].photoCaption,'Caption without image');
+ apply(c,{...a,replace:true,photoItems:[],photoCaption:'Without photo again'},now);
+ assert.equal(c.logs[0].photoId,undefined);assert.equal(c.logs[0].photoCaption,'Without photo again');
+ apply(c,{...a,replace:true,photoCaption:''},now);assert.equal(c.logs[0].photoCaption,undefined);
+ const e={action:'excuse-day',person,date:'2026-12-19'};
+ assert.throws(()=>apply(c,{...e,photoCaption:'x'.repeat(301)},now),/300 characters/);
+ assert.throws(()=>apply(c,{...e,photoItems:[{id}]},now),/does not belong/);
+ apply(c,{...e,photoCaption:'Caption only recovery'},now);
+ const originalLogs=JSON.stringify(c.logs);
+ assert.equal(c.excused[0].photoId,undefined);assert.equal(c.excused[0].photoCaption,'Caption only recovery');
+ apply(c,{...e,action:'edit-excuse-day',photoItems:[{data:photo},{data:photo}]},now);
+ const ids=c.excused[0].photoIds.slice();
+ assert.equal(ids.length,2);assert.equal(c.excused[0].photoCaption,'Caption only recovery');
+ apply(c,{...e,action:'edit-excuse-day',photoItems:[{id:ids[1]}],photoCaption:'Resting today'},now);
+ assert.equal(c.excused[0].photoIds.length,1);assert.equal(c.excused[0].photoId,ids[1]);
+ apply(c,{...e,action:'edit-excuse-day',photoItems:[]},now);
+ assert.equal(c.excused[0].photoId,undefined);assert.equal(c.excused[0].photoCaption,'Resting today');
+ apply(c,{...e,action:'edit-excuse-day',photoCaption:''},now);
+ assert.equal(c.excused[0].photoCaption,undefined);assert.equal(c.excused.length,1);
+ assert.equal(JSON.stringify(c.logs),originalLogs);
+ apply(c,{action:'excuse',person,start:'2026-12-21',end:'2026-12-21',pin:'test'},now);
+ assert.throws(()=>apply(c,{action:'edit-excuse-day',person,date:'2026-12-21',photoCaption:'Not authorized'},now),/Only a self-logged/);
+ console.log('Independent caption/photo persistence, excused-day attachments, edit validation and workout preservation passed.');
+}
+
+// Full storage transaction simulation: attached recovery photos are retained by
+// unrelated updates and removed only when detached; workout photos remain safe.
+async function testRecoveryPhotoStorage(){
+ const {mutate,readPhoto}=require('./lib/store');
+ const originalFetch=global.fetch,oldUrl=process.env.UPSTASH_REDIS_REST_URL,oldToken=process.env.UPSTASH_REDIS_REST_TOKEN,RealDate=Date;
+ const key='melee:winter:2026:v1',data=new Map([[key,JSON.stringify(defaults())]]);
+ process.env.UPSTASH_REDIS_REST_URL='https://mock.invalid';process.env.UPSTASH_REDIS_REST_TOKEN='test';
+ global.Date=class extends RealDate{constructor(...a){super(...(a.length?a:['2026-12-21T18:00:00Z']))}static now(){return new RealDate('2026-12-21T18:00:00Z').getTime()}};
+ global.fetch=async(url,options)=>{
+  assert.equal(url,'https://mock.invalid');const args=JSON.parse(options.body);let result;
+  if(args[0]==='GET')result=data.get(args[1])??null;
+  else if(args[0]==='EVAL'){
+   const count=Number(args[2]),keys=args.slice(3,3+count),argv=args.slice(3+count);
+   assert.equal(data.get(keys[0]),argv[0]);
+   const n=Number(argv[2]);for(let i=0;i<n;i++)data.set(keys[i+1],argv[i+3]);
+   for(let i=n+1;i<keys.length;i++)data.delete(keys[i]);data.set(keys[0],argv[1]);result=1;
+  }else throw Error('Unexpected mock command '+args[0]);
+  return {ok:true,json:async()=>({result})};
+ };
+ try{
+  const person='p0-0',log={action:'log',log:{person,date:'2026-12-18',activity:'Throwing',minutes:15},photoItems:[{data:photo}],photoCaption:'Original'};
+  let state=await mutate(log);const original=state.logs[0].photoId;assert.ok((await readPhoto(original)).length);
+  const e={person,date:'2026-12-19'};
+  state=await mutate({action:'excuse-day',...e,photoItems:[{data:photo},{data:photo}],photoCaption:'Recovery'});
+  const ids=state.excused[0].photoIds;for(const id of ids)assert.ok((await readPhoto(id)).length);
+  state=await mutate({action:'log',log:{person,date:'2026-12-20',activity:'Walking',minutes:15},photoCaption:'Text-only'});
+  for(const id of ids)assert.ok((await readPhoto(id)).length);
+  state=await mutate({action:'edit-excuse-day',...e,photoItems:[{id:ids[1]}]});
+  assert.equal(state.excused[0].photoCaption,'Recovery');assert.equal(data.has(key+':photo:'+ids[0]),false);
+  assert.ok((await readPhoto(ids[1])).length);
+  state=await mutate({action:'unexcuse-day',...e});
+  assert.equal(data.has(key+':photo:'+ids[1]),false);assert.ok((await readPhoto(original)).length);
+  assert.equal(state.logs[0].photoCaption,'Original');assert.equal(state.logs[1].photoCaption,'Text-only');
+  console.log('Atomic recovery photo upload, retention, deletion and original storage preservation passed.');
+ }finally{global.fetch=originalFetch;global.Date=RealDate;if(oldUrl===undefined)delete process.env.UPSTASH_REDIS_REST_URL;else process.env.UPSTASH_REDIS_REST_URL=oldUrl;if(oldToken===undefined)delete process.env.UPSTASH_REDIS_REST_TOKEN;else process.env.UPSTASH_REDIS_REST_TOKEN=oldToken;}
+}
+testRecoveryPhotoStorage().catch(err=>{console.error(err);process.exitCode=1});
+
+function testCaptionPresentation(){
+ const elements=new Map();
+ const get=id=>{
+  if(!elements.has(id))elements.set(id,{value:'',dataset:{},innerHTML:'',textContent:'',disabled:false,classList:{toggle(){},add(){},remove(){}},querySelectorAll(){return []},focus(){}});
+  return elements.get(id);
+ };
+ const ctx=vm.createContext({console,location:{protocol:'file:'},document:{getElementById:get,querySelectorAll(){return []},addEventListener(){}},window:{scrollTo(){}},setTimeout(){},clearTimeout(){},setInterval(){}});
+ const run=src=>vm.runInContext(src,ctx);run(script.replace(/init\(\);\s*$/,''));
+ run("state=defaults();today=()=> '2026-12-21';selectedPerson='p0-0';personalWeek=START;state.logs=[{person:'p0-0',date:'2026-12-18',activity:'Running',minutes:30,photoCaption:'Text <only>'},{person:'p0-0',date:'2026-12-18',activity:'Throwing',minutes:15}];state.excused=[{person:'p0-0',start:'2026-12-19',end:'2026-12-19',source:'player',photoCaption:'Recovery note'}];");
+ get('gallery-group').value='all';get('gallery-week').value='all';get('gallery-category').value='all';
+ run('renderGallery();renderProgress()');
+ assert.equal(get('gallery-count').textContent,'2 posts · 0 photos');
+ assert.match(get('photo-grid').innerHTML,/Text &lt;only&gt;/);
+ assert.match(get('photo-grid').innerHTML,/Recovery note/);assert.match(get('photo-grid').innerHTML,/🤕 Excused recovery/);
+ assert.match(get('history').innerHTML,/Text &lt;only&gt;/);
+ assert.match(get('history').innerHTML,/Recovery note/);
+ assert.doesNotMatch(get('photo-grid').innerHTML,/class="photo-open"/);
+ assert.equal(run("points('p0-0',START)"),3); // two workout points plus automatic rest
+ get('gallery-category').value='excused';run('renderGallery()');
+ assert.equal(get('gallery-count').textContent,'1 post · 0 photos');
+ get('activity').value='Running';get('date').value='2026-12-18';get('duration').value='30';run('preview()');
+ assert.equal(get('photo-caption').value,'Text <only>');
+ get('activity').value='Throwing';run('preview()');
+ assert.equal(get('photo-caption').value,'');
+ get('date').value='2026-12-19';run('preview()');
+ assert.equal(get('photo-caption').value,'Recovery note');
+ assert.equal(get('submit-workout').textContent,'Save changes');
+ console.log('Caption-only feed, activity history, escaped text, category filter and draft isolation passed.');
+}
+testCaptionPresentation();
