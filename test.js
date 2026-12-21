@@ -509,7 +509,7 @@ async function testSelfExcusedForm(){
  assert.equal(get('submit-workout').disabled,false);
  assert.equal(get('duration-label').classes.has('hidden'),true);
  assert.equal(get('workout-upload').classes.has('hidden'),false);
- assert.match(get('preview').textContent,/0 points; this date is excluded/);
+ assert.match(get('preview').textContent,/different from ordinary rest days\). This date is excluded/);
  get('photo-caption').value='Taking it easy';run('draftPhotos=[{data:'+JSON.stringify(photo)+'}]');
  await run("$('workout').onsubmit({preventDefault(){}})");
  assert.deepEqual(requests[0],{action:'excuse-day',person:'p1-0',date:'2026-12-18',photoItems:[{data:photo}],photoCaption:'Taking it easy'});
